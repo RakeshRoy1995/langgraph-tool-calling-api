@@ -1,0 +1,56 @@
+const { DataTypes } = require("sequelize");
+
+// Maps the existing public.product_variants table. The schema is owned by the
+// main commerce app, so never call sync() on this model.
+module.exports = (sequelize) =>
+  sequelize.define(
+    "ProductVariant",
+    {
+      id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+      product_id: DataTypes.INTEGER,
+      title: { type: DataTypes.STRING, allowNull: false },
+      type: { type: DataTypes.STRING, allowNull: false },
+      sku: { type: DataTypes.STRING, allowNull: false },
+      sell_price: { type: DataTypes.DOUBLE, allowNull: false },
+      cost_price: DataTypes.DOUBLE,
+      whole_sale_price: DataTypes.DOUBLE,
+      stock: { type: DataTypes.INTEGER, defaultValue: 0 },
+      stock_warning: DataTypes.INTEGER,
+      barcode: DataTypes.STRING,
+      location: DataTypes.STRING,
+      purchase_order: DataTypes.INTEGER,
+      discount: DataTypes.DOUBLE,
+      discount_type: DataTypes.ENUM("percent", "flat"),
+      discount_start_date: DataTypes.DATE,
+      discount_end_date: DataTypes.DATE,
+      sequence: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+      status: { type: DataTypes.ENUM("active", "inactive"), defaultValue: "active" },
+      vat: DataTypes.DOUBLE,
+      tax: DataTypes.DOUBLE,
+      product_code: DataTypes.STRING,
+      is_dropship: { type: DataTypes.BOOLEAN, defaultValue: false },
+      promotion_id: DataTypes.INTEGER,
+      weight: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      allow_partial_payment: { type: DataTypes.BOOLEAN, defaultValue: false },
+      sell_price_aed: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      cost_price_aed: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      whole_sale_price_aed: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      sell_price_usd: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      cost_price_usd: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      whole_sale_price_usd: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      barcode_2: DataTypes.STRING,
+      credit_amount_bdt: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      credit_amount_aed: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      credit_amount_usd: { type: DataTypes.DOUBLE, defaultValue: 0 },
+      duration: { type: DataTypes.INTEGER, defaultValue: 0 },
+      card_applicable_date: DataTypes.DATE,
+      card_expiry_date: DataTypes.DATE,
+      shampan_integration: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    },
+    {
+      tableName: "product_variants",
+      underscored: true,
+      timestamps: true,
+      paranoid: true, // soft deletes via deleted_at; queries skip deleted rows
+    },
+  );
