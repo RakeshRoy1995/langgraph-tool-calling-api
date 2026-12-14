@@ -1,0 +1,333 @@
+
+const ElasticQueryService = require('../../services/common/elastic-query.service');
+const { ErrorConstant } = require('../../constant');
+const elasticClient = require('../../../config/elastic.config');
+const pageSize = process.env.PAGINATION;
+
+const ProductRepository = {
+    /**
+     * get products by category-slug from elastic products index
+     * @param {*} req 
+     * @returns 
+     */
+    all: async (req) => {
+        const order = req.query.order ? 'min_price' : 'sequence';
+        const direction = req.query.direction ? req.query.direction: 'asc';
+        const page = req.query.page ? req.query.page : 1;
+        const offset = (page >= 1) ? parseInt((page - 1) * pageSize) : 0;
+        const sort = [
+            { [ order ]: { 'order': direction } }
+        ];
+
+        let products;
+        let queryOptions;
+        const categorySlug = req.params.category_slug;
+        const q = req.query.q;
+        const categoryIds = req.query.category_ids ? JSON.parse(req.query.category_ids) : [];
+        const colorIds = req.query.color_ids ? JSON.parse(req.query.color_ids) : [];
+        const sizeIds = req.query.size_ids ? JSON.parse(req.query.size_ids) : [];
+        const minPrice = req.query.min_price;
+        const maxPrice = req.query.max_price;
+        let searchFields = ['title', 'slug', 'description'];
+
+        let categories = await elasticClient.search({
+            index: 'categories',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        filter: [
+                            { term: { 'status': { 'value': 'active' } } },
+                            { term: { 'slug': { 'value': categorySlug } } }
+                        ]
+                    }
+                },
+            }
+        });
+
+        // get categories from elasticsearch categories index
+        categories = ElasticQueryService.formatElasticResponse(categories);
+        if (!categories) return categories;
+
+        // if categories has parent_id
+        if (categories.parent_id) {
+            queryOptions = {
+                index: 'products',
+                filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+                type: '_doc',
+                body: {
+                    query: {
+                        bool: {
+                            filter: [
+                                { term: {'categories.id': categories.id} },
+                                { term: {'status': 'active'} }
+                            ]
+                        },
+                    },
+                    sort: sort
+                },
+                from: offset,
+                size: pageSize
+            }
+
+            if (q) {
+                queryOptions.body.query.bool.must =
+                [
+                    {
+                        simple_query_string : {
+                            query: q,
+                            fields: searchFields
+                        }
+                    }
+                ]
+            }
+
+            if (categoryIds.length > 0) {
+                queryOptions.body.query.bool.filter = [
+                    { term: { 'categories.id': categories.id } },
+                    { terms: { 'categories.id': categoryIds } }
+                ]
+            }
+
+            if (colorIds.length > 0) {
+                queryOptions.body.query.bool.filter = [
+                    ...queryOptions.body.query.bool.filter,
+                    { terms: { 'product_variants.pva.attribute_values.id': colorIds } }
+                ]
+            }
+
+            if (sizeIds.length > 0) {
+                queryOptions.body.query.bool.filter = [
+                    ...queryOptions.body.query.bool.filter,
+                    { terms: { 'product_variants.pva.attribute_values.id': colorIds } }
+                ]
+            }
+
+            if (minPrice && maxPrice) {
+                queryOptions.body.query.bool.filter = [
+                    ...queryOptions.body.query.bool.filter,
+                    { range:  {
+                        'min_price': { 'gte': minPrice, 'lte': maxPrice},
+                    }}
+                ]
+            }
+
+            // get products from elasticsearch products index
+            products = await elasticClient.search(queryOptions);
+            return ElasticQueryService.formatElasticResponse(products, true);
+        }
+
+        // if categories has no parent_id
+        // getAll child categories
+        let categoryId = await elasticClient.search({
+            index: 'categories',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        filter: [
+                            { term: {'parent_id': categories.id} },
+                        ]
+                    },
+                    
+                },
+                fields: ['id']
+            },
+        });
+
+        if (categoryId.body.hits.hits) {
+            categoryId = categoryId.body.hits.hits.map (category => category._source.id);
+            categoryId = categoryId.concat(categories.id);
+        } else {
+            categoryId = [categories.id];
+        }
+
+        queryOptions = {
+            index: 'products',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        filter: [
+                            { terms: {'categories.id': categoryId} },
+                            { term: {'status': 'active'} }
+                        ]
+                    },
+                },
+                sort: sort
+            },
+            from: offset,
+            size: pageSize
+        }
+
+        if (categoryIds.length > 0) {
+            queryOptions.body.query.bool.filter = [
+                ...queryOptions.body.query.bool.filter,
+                { terms: {'categories.id': categoryId} }
+            ]
+        }
+
+        if (colorIds.length > 0) {
+            queryOptions.body.query.bool.filter = [
+                ...queryOptions.body.query.bool.filter,
+                { terms: { 'product_variants.pva.attribute_values.id': colorIds } }
+            ]
+        }
+
+        if (sizeIds.length > 0) {
+            queryOptions.body.query.bool.filter = [
+                ...queryOptions.body.query.bool.filter,
+                { terms: { 'product_variants.pva.attribute_values.id': colorIds } }
+            ]
+        }
+
+        if (minPrice && maxPrice) {
+            queryOptions.body.query.bool.filter = [
+                ...queryOptions.body.query.bool.filter,
+                { range:  {
+                    'min_price': { 'gte': minPrice, 'lte': maxPrice},
+                }}
+            ]
+        }
+        
+        products = await elasticClient.search(queryOptions);
+        return ElasticQueryService.formatElasticResponse(products, true);
+    },
+
+    /**
+     * get products by category-slug from elastic products index
+     * @param {*} req 
+     * @returns 
+     */
+    getAllProducts: async (req) => {
+        const order = req.query.order ? 'min_price' : 'sequence';
+        const direction = req.query.direction ? req.query.direction: 'asc';
+        const page = req.query.page ? req.query.page : 1;
+        const offset = (page >= 1) ? parseInt((page - 1) * pageSize) : 0;
+        const sort = [
+            { [ order ]: { 'order': direction } }
+        ];
+
+        let products;
+        let queryOptions;
+        const q = req.query.q;
+        if (!q) throw new Error(ErrorConstant.PRODUCTS_NOT_FOUND);
+        // const categoryIds = req.query.category_ids ? JSON.parse(req.query.category_ids) : [];
+        let searchFields = ['title', 'slug'];
+        console.log(q);
+        queryOptions = {
+            index: 'products',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        must: [
+                            { match: {'status': 'active'} },
+                            // {
+                            //     simple_query_string : {
+                            //         query: q,
+                            //         fields: searchFields
+                            //     }
+                            // }
+                            {
+                                match_phrase: {
+                                    title: q
+                                }
+                            },
+                            // {
+                            // should: {
+                            // query_string: {
+                            //     query: q,
+                            //     fields: searchFields
+                            // }
+                            // }
+                            // }
+                        ],
+                        
+                    },
+                    
+                },
+                sort: sort
+            },
+            from: offset,
+            size: pageSize
+        }
+
+        // get products from elasticsearch products index
+        products = await elasticClient.search(queryOptions);
+        return ElasticQueryService.formatElasticResponse(products, true);
+    },
+
+    /**
+     * get one product by product-slug from elastic products index
+     * @param {*} req 
+     * @returns 
+     */
+    getBySlug: async (slug) => {
+        const product = await elasticClient.search({
+            index: 'products',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        filter: [
+                            { term: { 'status': 'active'} },
+                            { term: { 'slug': { 'value': slug } } }
+                        ]
+                    },
+                },
+            }
+        });
+
+        return ElasticQueryService.formatElasticResponse(product);
+    },
+    
+    /**
+     * get related products from elastic products index
+     * @param {*} req 
+     * @returns 
+     */
+    relatedProducts: async (req) => {
+        const relatedProductId = req.query.product_id;
+        const relatedProductCatId = req.query.product_cat_id;
+
+        if (!relatedProductId || !relatedProductCatId) return null;
+
+        const order = 'id';
+        const direction = 'desc';
+        const offset = 0;
+        
+        const sort = [
+            { [ order ]: { 'order': direction } }
+        ];
+
+        const relatedProducts = await elasticClient.search({
+            index: 'products',
+            filter_path: ['hits.hits._source','hits.total.value', '-hits.hits._source._meta'],
+            type: '_doc',
+            body: {
+                query: {
+                    bool: {
+                        filter: [
+                            { term: { 'categories.id': relatedProductCatId } },
+                            { term: { 'status': 'active'} }
+                        ]
+                    },
+                },
+                sort: sort
+            },
+            from: offset,
+            size: pageSize
+        });
+
+        return ElasticQueryService.formatElasticResponse(relatedProducts, true);
+    },
+};
+
+ProductRepository.name = 'ProductRepository';
+module.exports = ProductRepository;
